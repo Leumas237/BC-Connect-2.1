@@ -12,51 +12,16 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Poppins:wght@600;700&display=swap" rel="stylesheet">
+  <script src="https://cdn.clerk.com/clerk.js"></script>
 </head>
 <body>
   <div id="app">
     <!-- ================= AUTH ================= -->
     <section id="view-auth" class="view">
-      <div class="auth-card">
-        <h1 class="logo">
-          <svg width="40" height="40" viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-            <rect width="40" height="40" rx="12" fill="url(#grad)"/>
-            <text x="50%" y="54%" dominant-baseline="middle" text-anchor="middle" font-family="Poppins, system-ui, sans-serif" font-weight="700" font-size="20" fill="white">BC</text>
-            <defs>
-              <linearGradient id="grad" x1="0" y1="0" x2="40" y2="40" gradientUnits="userSpaceOnUse">
-                <stop offset="0%" stop-color="#007A3D"/>
-                <stop offset="100%" stop-color="#004D2A"/>
-              </linearGradient>
-            </defs>
-          </svg>
-        </h1>
-        <p class="tagline">Connecte les étudiants de l'IUT-FV Bandjoun.<br>Amitié ou amour, si affinités&nbsp;!</p>
-
-        <div class="tabs">
-          <button id="tab-login" class="tab active">Connexion</button>
-          <button id="tab-register" class="tab">Inscription</button>
-        </div>
-
-        <form id="form-login" class="auth-form">
-          <input type="email" id="login-email" placeholder="Adresse e-mail" required autocomplete="email">
-          <input type="password" id="login-password" placeholder="Mot de passe" required autocomplete="current-password">
-          <button type="submit" class="btn-primary">Se connecter</button>
-        </form>
-
-        <form id="form-register" class="auth-form hidden">
-          <input type="text" id="reg-name" placeholder="Prénom" required minlength="2" autocomplete="given-name">
-          <input type="email" id="reg-email" placeholder="Adresse e-mail" required autocomplete="email">
-          <p id="reg-hint" class="muted reg-hint"></p>
-          <input type="password" id="reg-password" placeholder="Mot de passe (8 caractères min.)" required minlength="8" autocomplete="new-password">
-          <input type="text" id="reg-invite" placeholder="Code modérateur (optionnel)">
-          <label class="consent-line">
-            <input type="checkbox" id="reg-consent" required>
-            <span>J'accepte la <a href="/privacy" target="_blank" rel="noopener">politique de confidentialité</a>
-            et le traitement de mes données pour faire fonctionner BC Connect.</span>
-          </label>
-          <button type="submit" class="btn-primary">Créer mon compte</button>
-        </form>
-
+      <div class="auth-card clerk-auth-card">
+        <div class="clerk-sign-in" id="clerk-sign-in"></div>
+        <div class="clerk-sign-up" id="clerk-sign-up" style="display:none;"></div>
+        <div id="clerk-user-button"></div>
         <p id="auth-error" class="error hidden"></p>
       </div>
     </section>

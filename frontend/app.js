@@ -11,6 +11,7 @@ const state = {
   currentDetail: null,  // { matchId, profile } fiche match ouverte
   ws: null,
   approvalTimer: null,  // polling du statut "en attente de validation"
+  clerk: null,          // instance Clerk
 };
 
 /* ---------------- API ---------------- */
@@ -27,6 +28,72 @@ async function api(path, options = {}) {
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.detail || "Erreur réseau");
   return data;
+}
+
+/* ---------------- Clerk ---------------- */
+
+async function initClerk() {
+  if (!window.Clerk) {
+    console.error("Clerk SDK non chargé");
+    return;
+  }
+  state.clerk = window.Clerk;
+
+  // Écouter les changements d'authentification
+  Clerk.addListener((user) => {
+    if (user) {
+      // Récupérer le token JWT Clerk
+      Clerk.session().getToken().then((token) => {
+        if (token) {
+          state.token = token;
+          localStorage.setItem("bc_token", token);
+          // Envoyer le token au backend pour obtenir un user_id interne
+          api("/login", {
+            method: "POST",
+            json: { clerk_token: token },
+          }).then((data) => {
+            state.userId = data.user_id;
+            localStorage.setItem("bc_user_id", data.user_id);
+            return api("/me");
+          }).then((me) => {
+            state.me = me;
+            applyAccessUi();
+            if (!state.me.approved) {
+              show(state.me.kyi_submitted ? "waiting" : "kyi");
+            } else {
+              show("discover");
+              loadDeck();
+            }
+          }).catch((err) => {
+            console.error("Erreur auth backend:", err);
+          });
+        }
+      });
+    } else {
+      logout();
+    }
+  });
+
+  // Montrer le composant SignIn/SignUp sur la page auth
+  Clerk.mountSignIn("#clerk-sign-in");
+  Clerk.mountSignUp("#clerk-sign-up");
+  Clerk.mountUserButton("#clerk-user-button");
+}
+
+async function clerkLogin() {
+  try {
+    await Clerk.openSignIn({ mode: "modal" });
+  } catch (err) {
+    console.error("Erreur Clerk sign-in:", err);
+  }
+}
+
+async function clerkRegister() {
+  try {
+    await Clerk.openSignUp({ mode: "modal" });
+  } catch (err) {
+    console.error("Erreur Clerk sign-up:", err);
+  }
 }
 
 /* ---------------- navigation ---------------- */
@@ -54,49 +121,10 @@ document.querySelectorAll(".nav-btn").forEach((btn) => {
 
 /* ---------------- auth ---------------- */
 
-$("tab-login").onclick = () => switchTab(true);
-$("tab-register").onclick = () => switchTab(false);
-
-function switchTab(login) {
-  $("tab-login").classList.toggle("active", login);
-  $("tab-register").classList.toggle("active", !login);
-  $("form-login").classList.toggle("hidden", !login);
-  $("form-register").classList.toggle("hidden", login);
-  authError("");
-}
-
 function authError(msg) {
   $("auth-error").textContent = msg;
   $("auth-error").classList.toggle("hidden", !msg);
 }
-
-$("form-login").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  try {
-    const data = await api("/login", {
-      method: "POST",
-      json: { email: $("login-email").value, password: $("login-password").value },
-    });
-    onLoggedIn(data);
-  } catch (err) { authError(err.message); }
-});
-
-$("form-register").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  try {
-    const data = await api("/register", {
-      method: "POST",
-      json: {
-        name: $("reg-name").value,
-        email: $("reg-email").value,
-        password: $("reg-password").value,
-        invite_code: $("reg-invite").value,
-        privacy_consent: $("reg-consent").checked,
-      },
-    });
-    onLoggedIn(data, true);
-  } catch (err) { authError(err.message); }
-});
 
 async function onLoggedIn(data, isNew = false) {
   state.token = data.token;
@@ -1010,9 +1038,8 @@ if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("/sw.js").catch(() => {});
 }
 
-// inscription libre : plus de restriction de domaine email
-// le hint affiche simplement qu'un email valide suffit
-$("reg-hint").textContent = "Inscription libre — utilise ton adresse e-mail habituelle";
+// Initialiser Clerk
+initClerk().catch((err) => console.error("Erreur init Clerk:", err));
 
 (async function init() {
   if (state.token) {
