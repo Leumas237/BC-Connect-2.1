@@ -20,6 +20,7 @@ CREATE TABLE IF NOT EXISTS users (
     spam_strikes  INTEGER NOT NULL DEFAULT 0,
     privacy_consent_at TIMESTAMPTZ,
     privacy_version TEXT NOT NULL DEFAULT '2026-09-08',
+    clerk_user_id TEXT,
     created_at    TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -106,6 +107,8 @@ CREATE TABLE IF NOT EXISTS activity (
 MIGRATIONS = (
     "ALTER TABLE users ADD COLUMN IF NOT EXISTS privacy_consent_at TIMESTAMPTZ",
     "ALTER TABLE users ADD COLUMN IF NOT EXISTS privacy_version TEXT NOT NULL DEFAULT '2026-09-08'",
+    "ALTER TABLE users ADD COLUMN IF NOT EXISTS clerk_user_id TEXT",
+    "CREATE INDEX IF NOT EXISTS idx_users_clerk_user_id ON users(clerk_user_id)",
 )
 
 

@@ -4,6 +4,7 @@ Lancement : uvicorn backend.main:app --host 0.0.0.0 --port 8000
 """
 import json
 import secrets
+import urllib.request
 from pathlib import Path
 
 from psycopg.errors import UniqueViolation
@@ -39,16 +40,18 @@ VALID_SEEKING = {"filles", "garcons", "tous"}
 # ---------------------------------------------------------------- schémas
 
 class RegisterIn(BaseModel):
-    email: EmailStr
-    password: str = Field(min_length=8, max_length=128)
-    name: str = Field(min_length=2, max_length=60)
+    email: EmailStr = ""
+    password: str = Field(min_length=8, max_length=128, default="")
+    name: str = Field(min_length=2, max_length=60, default="")
     invite_code: str = ""
     privacy_consent: bool = False
+    clerk_token: str = ""
 
 
 class LoginIn(BaseModel):
-    email: EmailStr
-    password: str
+    email: EmailStr = ""
+    password: str = ""
+    clerk_token: str = ""
 
 
 class ProfileIn(BaseModel):
@@ -72,7 +75,7 @@ class DeleteAccountIn(BaseModel):
 class SwipeIn(BaseModel):
     target_id: int
     liked: bool
-    super_like: bool = False   # ← nouveau
+    super_like: bool = False
 
 
 class ReportIn(BaseModel):
@@ -173,6 +176,72 @@ def register(body: RegisterIn):
             status_code=422,
             detail="Tu dois accepter la politique de confidentialité",
         )
+
+    # Cas 1 : inscription via Clerk (token JWT)
+    if body.clerk_token:
+        clerk_user_id = auth.verify_clerk_token(body.clerk_token)
+        if clerk_user_id is None:
+            raise HTTPException(
+                status_code=401, detail="Token Clerk invalide"
+            )
+        # Récupérer les infos utilisateur depuis Clerk
+        try:
+            req = urllib.request.Request(
+                f"https://api.clerk.com/v1/users/{clerk_user_id}",
+                headers={"Authorization": f"Bearer {config.CLERK_SECRET_KEY}"},
+            )
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                clerk_user = json.loads(resp.read().decode())
+            clerk_email = clerk_user.get("email_addresses", [{}])[0].get("email_address", "")
+            clerk_first_name = clerk_user.get("first_name", "") or ""
+            clerk_last_name = clerk_user.get("last_name", "") or ""
+            clerk_name = f"{clerk_first_name} {clerk_last_name}".strip() or clerk_email
+        except Exception:
+            clerk_email = ""
+            clerk_name = "Utilisateur Clerk"
+
+        email = clerk_email.lower() or body.email.lower()
+        if not email:
+            raise HTTPException(
+                status_code=422, detail="Email non trouvé dans le compte Clerk"
+            )
+
+        is_admin = int(email in config.ADMIN_EMAILS)
+        with get_db() as db:
+            # Chercher si l'utilisateur existe déjà (par email ou clerk_user_id)
+            existing = db.execute(
+                "SELECT id FROM users WHERE email = %s OR clerk_user_id = %s",
+                (email, clerk_user_id),
+            ).fetchone()
+            if existing:
+                user_id = existing["id"]
+                # Mettre à jour clerk_user_id si nécessaire
+                db.execute(
+                    "UPDATE users SET clerk_user_id = %s WHERE id = %s",
+                    (clerk_user_id, user_id),
+                )
+            else:
+                try:
+                    cur = db.execute(
+                        "INSERT INTO users (email, password_hash, salt, name, is_admin, approved, "
+                        "privacy_consent_at, privacy_version, clerk_user_id) "
+                        "VALUES (%s, %s, %s, %s, %s, %s, CURRENT_TIMESTAMP, %s, %s) RETURNING id",
+                        # Les comptes Clerk sont validés d'office (KYI via Clerk)
+                        (email, "", "", clerk_name, is_admin, 1, "2026-11-19", clerk_user_id),
+                    )
+                    user_id = cur.fetchone()["id"]
+                except UniqueViolation:
+                    raise HTTPException(status_code=409, detail="Cet email est déjà inscrit")
+                db.execute("INSERT INTO profiles (user_id) VALUES (%s)", (user_id,))
+                log_activity(db, "signup", f"{clerk_name} s'est inscrit·e via Clerk")
+
+            return {
+                "token": body.clerk_token,
+                "user_id": user_id,
+                "clerk_user_id": clerk_user_id,
+            }
+
+    # Cas 2 : inscription classique (email + mot de passe PBKDF2)
     email = body.email.lower()
     # le bon code (optionnel) fait de toi un modérateur
     # les emails dans BC_ADMIN_EMAILS deviennent admins automatiquement
@@ -215,6 +284,77 @@ def admin_ids(db) -> list[int]:
 
 @app.post("/api/login")
 def login(body: LoginIn):
+    # Cas 1 : login via Clerk (token JWT)
+    if body.clerk_token:
+        clerk_user_id = auth.verify_clerk_token(body.clerk_token)
+        if clerk_user_id is None:
+            raise HTTPException(
+                status_code=401, detail="Token Clerk invalide"
+            )
+        # Récupérer les infos utilisateur depuis Clerk
+        try:
+            req = urllib.request.Request(
+                f"https://api.clerk.com/v1/users/{clerk_user_id}",
+                headers={"Authorization": f"Bearer {config.CLERK_SECRET_KEY}"},
+            )
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                clerk_user = json.loads(resp.read().decode())
+            clerk_email = clerk_user.get("email_addresses", [{}])[0].get("email_address", "")
+            clerk_first_name = clerk_user.get("first_name", "") or ""
+            clerk_last_name = clerk_user.get("last_name", "") or ""
+            clerk_name = f"{clerk_first_name} {clerk_last_name}".strip() or clerk_email
+        except Exception:
+            clerk_email = ""
+            clerk_name = "Utilisateur Clerk"
+
+        email = clerk_email.lower()
+        if not email:
+            raise HTTPException(
+                status_code=422, detail="Email non trouvé dans le compte Clerk"
+            )
+
+        is_admin = int(email in config.ADMIN_EMAILS)
+        with get_db() as db:
+            # Chercher si l'utilisateur existe déjà
+            user = db.execute(
+                "SELECT * FROM users WHERE email = %s OR clerk_user_id = %s",
+                (email, clerk_user_id),
+            ).fetchone()
+            if not user:
+                try:
+                    cur = db.execute(
+                        "INSERT INTO users (email, password_hash, salt, name, is_admin, approved, "
+                        "privacy_consent_at, privacy_version, clerk_user_id) "
+                        "VALUES (%s, %s, %s, %s, %s, %s, CURRENT_TIMESTAMP, %s, %s) RETURNING id",
+                        # Les comptes Clerk sont validés d'office (KYI via Clerk)
+                        (email, "", "", clerk_name, is_admin, 1, "2026-11-19", clerk_user_id),
+                    )
+                    user_id = cur.fetchone()["id"]
+                except UniqueViolation:
+                    raise HTTPException(status_code=409, detail="Cet email est déjà inscrit")
+                db.execute("INSERT INTO profiles (user_id) VALUES (%s)", (user_id,))
+                log_activity(db, "signup", f"{clerk_name} s'est connecté·e via Clerk")
+                user = db.execute("SELECT * FROM users WHERE id = %s", (user_id,)).fetchone()
+            else:
+                user_id = user["id"]
+                # Mettre à jour clerk_user_id si nécessaire
+                if not user["clerk_user_id"]:
+                    db.execute(
+                        "UPDATE users SET clerk_user_id = %s WHERE id = %s",
+                        (clerk_user_id, user_id),
+                    )
+                if user["is_admin"] != is_admin:
+                    db.execute(
+                        "UPDATE users SET is_admin = %s WHERE id = %s",
+                        (is_admin, user_id),
+                    )
+
+            if user["banned"]:
+                raise HTTPException(status_code=403, detail="Ce compte a été suspendu")
+
+            return {"token": body.clerk_token, "user_id": user_id}
+
+    # Cas 2 : login classique (email + mot de passe PBKDF2)
     email = body.email.lower()
     with get_db() as db:
         user = db.execute(
@@ -651,31 +791,14 @@ def swipe(body: SwipeIn, user_id: int = auth.CurrentApproved):
                 }
                 log_activity(db, "match", f"Match entre {names[a]} et {names[b]}")
     if matched:
-        if body.super_like:
-            notify_user(body.target_id, {
-                "type": "match",
-                "match_id": match_id,
-                "super_like": True,
-            })
-            push.push_to_users(
-                [body.target_id],
-                "💚 Super Like !",
-                f"{names[user_id]} t'a envoyé un Super Like. "
-                "Ses réseaux sont débloqués !",
-            )
-            log_activity(
-                db, "super_like",
-                f"💚 {names[user_id]} a envoyé un Super Like à {names[b]}"
-            )
-        else:
-            notify_user(body.target_id, {"type": "match", "match_id": match_id})
-            push.push_to_users(
-                [body.target_id],
-                "C'est un match ! 🎉",
-                f"{names[user_id]} et toi vous êtes likés mutuellement. "
-                "Ses réseaux sont débloqués !",
-            )
-    return {"matched": matched, "match_id": match_id, "super_like": body.super_like}
+        notify_user(body.target_id, {"type": "match", "match_id": match_id})
+        push.push_to_users(
+            [body.target_id],
+            "C'est un match ! 🎉",
+            f"{names[user_id]} et toi vous êtes likés mutuellement. "
+            "Ses réseaux sont débloqués !",
+        )
+    return {"matched": matched, "match_id": match_id}
 
 
 def enforce_like_quota(db, user_id: int, name: str) -> None:

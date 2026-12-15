@@ -45,6 +45,11 @@ SPAM_STRIKES_BAN = int(os.environ.get("BC_SPAM_STRIKES_BAN", os.environ.get("SJD
 MAX_PHOTO_BYTES = 5 * 1024 * 1024  # 5 Mo
 SESSION_DAYS = 30
 
+# Clerk Authentication (https://clerk.com)
+CLERK_PUBLISHABLE_KEY = os.environ.get("CLERK_PUBLISHABLE_KEY", "pk_test_cHJlc2VudC1pbnNlY3QtMTU3Mi5jbGVyay5hY2NvdW50cy5kZXYk")
+CLERK_SECRET_KEY = os.environ.get("CLERK_SECRET_KEY", "sk_test_TirM1NaRiDXFWQRxx9h9amqVCbPfv64oRHBIRjI7fh")
+CLERK_ISSUER = os.environ.get("CLERK_ISSUER", "https://clamant-incest-1572.clerk.accounts.dev")
+
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
 KYI_DIR.mkdir(parents=True, exist_ok=True)
